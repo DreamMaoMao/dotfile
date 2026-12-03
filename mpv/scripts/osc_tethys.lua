@@ -1711,7 +1711,8 @@ thumbnailer_options.mpv_no_config = true
 thumbnailer_options.mpv_no_sub = true
 thumbnailer_options.hide_progress = true -- Not implemented
 
-Thumbnailer:register_client()
+-- Thumbnail generation and the external worker/client integration are disabled.
+-- Thumbnailer:register_client()
 
 
 -- Thumbnail State
@@ -4455,8 +4456,8 @@ function osc_init()
     --cy_audio
     ne = new_element("cy_audio", "button")
 
-    ne.visible = (#tracks_osc.audio > 1)
-    ne.enabled = (#tracks_osc.audio > 0)
+    ne.visible = true
+    ne.enabled = (#tracks_osc.audio > 1)
     ne.content = function ()
         local aid = "–"
         if not (get_track("audio") == 0) then

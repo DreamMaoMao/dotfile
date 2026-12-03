@@ -222,6 +222,11 @@ local utils = require("mp.utils")
 local msg = require("mp.msg")
 local assdraw = require("mp.assdraw")
 
+local function notify(message, duration)
+    mp.commandv("script-message-to", "mpv_toast", "notify",
+                "播放列表", message, tostring(duration or 3.5))
+end
+
 local alignment_table = {
     [1] = { ["x"] = "left",   ["y"] = "bottom" },
     [2] = { ["x"] = "center", ["y"] = "bottom" },
@@ -285,6 +290,7 @@ end
 
 --global variables
 local playlist_overlay = mp.create_osd_overlay("ass-events")
+playlist_overlay.z = 1200
 local playlist_visible = false
 local strippedname = nil
 local path = nil
@@ -673,13 +679,15 @@ function draw_playlist()
   refresh_globals()
   local ass = assdraw.ass_new()
   local terminaloutput = ""
-	
+
   local _, _, a = mp.get_osd_size()
   local h = 720
   local w = math.ceil(h * a)
 
   if settings.curtain_opacity ~= nil and settings.curtain_opacity ~= 0 and settings.curtain_opacity <= 1.0 then
-  -- curtain dim from https://github.com/christoph-heinrich/mpv-quality-menu/blob/501794bfbef468ee6a61e54fc8821fe5cd72c4ed/quality-menu.lua#L699-L707
+    -- Gruvbox Dark Hard: bg0 #1D2021, bg1 #3C3836, bg2 #504945,
+    -- fg1 #EBDBB2, yellow #FABD2F, orange #FE8019, purple #D3869B,
+    -- aqua #8EC07C, green #B8BB26.
     local alpha = 255 - math.ceil(255 * settings.curtain_opacity)
     ass.text = string.format('{\\pos(0,0)\\rDefault\\an7\\1c&H000000&\\alpha&H%X&}', alpha)
     ass:draw_start()
@@ -687,55 +695,14 @@ function draw_playlist()
     ass:draw_stop()
     ass:new_event()
   end
-	
-  ass:append(settings.style_ass_tags)
 
-  -- add \clip style
-  -- make both left and right follow text_padding_x
-  --      both top and bottom follow text_padding_y
-  local border_size = mp.get_property_number('osd-border-size')
-  if settings.style_ass_tags ~= nil then
-    local bord = tonumber(settings.style_ass_tags:match('\\bord(%d+%.?%d*)'))
-    if bord ~= nil then border_size = bord end
-  end
-  ass:append(string.format('{\\clip(%f,%f,%f,%f)}',
-    settings.text_padding_x - border_size,         settings.text_padding_y - border_size,
-    w - 1 - settings.text_padding_x + border_size, h - 1 - settings.text_padding_y + border_size))
-
-  -- align from mpv.conf
-  local align_x = mp.get_property("osd-align-x")
-  local align_y = mp.get_property("osd-align-y")
-  -- align from style_ass_tags
-  if settings.style_ass_tags ~= nil then
-    local an = tonumber(settings.style_ass_tags:match('\\an(%d)'))
-    if an ~= nil and alignment_table[an] ~= nil then
-      align_x = alignment_table[an]["x"]
-      align_y = alignment_table[an]["y"]
-    end
-  end
-  -- range of x [0, w-1]
-  local pos_x
-  if align_x == 'left' then
-    pos_x = settings.text_padding_x
-  elseif align_x == 'right' then
-    pos_x = w - 1 - settings.text_padding_x
-  else
-    pos_x = math.floor((w - 1) / 2)
-  end
-  -- range of y [0, h-1]
-  local pos_y
-  if align_y == 'top' then
-    pos_y = settings.text_padding_y
-  elseif align_y == 'bottom' then
-    pos_y = h - 1 - settings.text_padding_y
-  else
-    pos_y = math.floor((h - 1) / 2)
-  end
-  ass:pos(pos_x, pos_y)
+  local content = ""
+  local rendered_lines = 0
 
   if settings.playlist_header ~= "" then
     local header = parse_header(settings.playlist_header)
-    ass:append(header.."\\N")
+    content = content..header.."\\N"
+    rendered_lines = rendered_lines + 1
     terminaloutput = terminaloutput..header.."\n"
   end
 
@@ -769,15 +736,18 @@ function draw_playlist()
   -- both indices are 1 based
   for display_index, playlist_index in pairs(visible_indices) do
     if display_index == 1 and playlist_index ~= 1 then
-      ass:append(settings.playlist_sliced_prefix.."\\N")
+      content = content..settings.playlist_sliced_prefix.."\\N"
+      rendered_lines = rendered_lines + 1
       terminaloutput = terminaloutput..settings.playlist_sliced_prefix.."\n"
     elseif display_index == settings.showamount and playlist_index ~= plen then
-      ass:append(settings.playlist_sliced_suffix)
+      content = content..settings.playlist_sliced_suffix.."\\N"
+      rendered_lines = rendered_lines + 1
       terminaloutput = terminaloutput..settings.playlist_sliced_suffix.."\n"
     else
       -- parse_filename_by_index expects 0 based index
       local fname = parse_filename_by_index(playlist_index - 1)
-      ass:append(fname.."\\N")
+      content = content..fname.."\\N"
+      rendered_lines = rendered_lines + 1
       terminaloutput = terminaloutput..fname.."\n"
     end
   end
@@ -789,6 +759,42 @@ function draw_playlist()
     -- would maybe be possible to use terminal color output instead
     mp.osd_message(terminaloutput, timeout)
   else
+    local font_size = tonumber(settings.style_ass_tags:match('\\fs(%d+%.?%d*)')) or
+                      mp.get_property_number("osd-font-size", 24)
+    local line_height = math.ceil(font_size * 1.35)
+    local padding = 22
+    local panel_width = math.min(820, w - math.max(80, settings.text_padding_x * 2))
+    local panel_height = math.min(h - 80, rendered_lines * line_height + padding * 2 + 8)
+    local panel_x = math.floor((w - panel_width) / 2)
+    local panel_y = math.floor((h - panel_height) / 2)
+
+    -- Floating shadow.
+    ass:new_event()
+    ass:an(7)
+    ass:pos(panel_x + 7, panel_y + 9)
+    ass:append("{\\rDefault\\an7\\1c&H000000&\\1a&H58&\\bord0\\blur8}")
+    ass:draw_start()
+    ass:round_rect_cw(0, 0, panel_width, panel_height, 10, 10)
+    ass:draw_stop()
+
+    -- Gruvbox Dark Hard floating panel.
+    ass:new_event()
+    ass:an(7)
+    ass:pos(panel_x, panel_y)
+    ass:append("{\\rDefault\\an7\\1c&H21201D&\\1a&H08&\\bord1.4\\3c&H454950&\\blur0}")
+    ass:draw_start()
+    ass:round_rect_cw(0, 0, panel_width, panel_height, 10, 10)
+    ass:draw_stop()
+
+    ass:new_event()
+    ass:an(7)
+    ass:pos(panel_x + padding, panel_y + padding)
+    ass:append(settings.style_ass_tags)
+    ass:append(string.format("{\\clip(%f,%f,%f,%f)}",
+      panel_x + padding, panel_y + padding,
+      panel_x + panel_width - padding, panel_y + panel_height - padding))
+    ass:append(content)
+
     playlist_overlay.data = ass.text
     playlist_overlay:update()
   end
@@ -1162,9 +1168,9 @@ function playlist(force_dir)
   end
   if settings.display_osd_feedback then
     if c2 > 0 or c>0 then
-      mp.osd_message("Added "..c + c2.." files to playlist")
+      notify("已添加 " .. (c + c2) .. " 个文件")
     else
-      mp.osd_message("No additional files found")
+      notify("没有找到新文件")
     end
   end
   return c + c2
@@ -1259,7 +1265,9 @@ function save_playlist(filename)
       i=i+1
     end
     local saved_msg = "Playlist written to: "..savepath
-    if settings.display_osd_feedback then mp.osd_message(saved_msg) end
+    if settings.display_osd_feedback then
+      notify("播放列表已保存\n" .. savepath)
+    end
     msg.info(saved_msg)
     file:close()
   end
@@ -1322,7 +1330,7 @@ function sortplaylist(startover)
     showplaylist()
   end
   if settings.display_osd_feedback then
-    mp.osd_message("Playlist sorted with "..sort_modes[sort_mode].title)
+    notify("播放列表已排序：" .. sort_modes[sort_mode].title)
   end
 end
 
@@ -1336,7 +1344,7 @@ function reverseplaylist()
     showplaylist()
   end
   if settings.display_osd_feedback then
-    mp.osd_message("Playlist reversed")
+    notify("播放列表已反转")
   end
 end
 
@@ -1363,7 +1371,7 @@ function shuffleplaylist()
     showplaylist()
   end
   if settings.display_osd_feedback then
-    mp.osd_message("Playlist shuffled")
+    notify("播放列表已随机打乱")
   end
 end
 
@@ -1418,6 +1426,12 @@ function add_keybinds()
   bind_keys_forced(settings.key_playfile, 'playfile', playfile)
   bind_keys_forced(settings.key_removefile, 'removefile', removefile, "repeatable")
   bind_keys_forced(settings.key_closeplaylist, 'closeplaylist', remove_keybinds)
+  bind_keys_forced("WHEEL_UP", 'wheelup', moveup)
+  bind_keys_forced("WHEEL_DOWN", 'wheeldown', movedown)
+  bind_keys_forced("SHIFT+UP", 'shiftup', moveup, "repeatable")
+  bind_keys_forced("SHIFT+DOWN", 'shiftdown', movedown, "repeatable")
+  bind_keys_forced("SHIFT+LEFT", 'shiftleft', function() end)
+  bind_keys_forced("SHIFT+RIGHT", 'shiftright', function() end)
 end
 
 function remove_keybinds()
@@ -1445,6 +1459,12 @@ function remove_keybinds()
     unbind_keys(settings.key_playfile, 'playfile')
     unbind_keys(settings.key_removefile, 'removefile')
     unbind_keys(settings.key_closeplaylist, 'closeplaylist')
+    unbind_keys("WHEEL_UP", 'wheelup')
+    unbind_keys("WHEEL_DOWN", 'wheeldown')
+    unbind_keys("SHIFT+UP", 'shiftup')
+    unbind_keys("SHIFT+DOWN", 'shiftdown')
+    unbind_keys("SHIFT+LEFT", 'shiftleft')
+    unbind_keys("SHIFT+RIGHT", 'shiftright')
   end
 end
 

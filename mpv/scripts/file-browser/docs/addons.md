@@ -1,4 +1,4 @@
-# How to Write an Addon - API v1.7.0
+# How to Write an Addon - API v1.9.0
 
 Addons provide ways for file-browser to parse non-native directory structures. This document describes how one can create their own custom addon.
 
@@ -96,6 +96,7 @@ The `parse` and `can_parse` functions are passed a state table as its second arg
 | key                  | type    | description                                                                                                                                                                                                           |
 |----------------------|---------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | source               | string  | the source of the parse request                                                                                                                                                                                       |
+| properties           | table<string,any> | A table of arbitrary properties designed to be used by addons.                                                                                                                                              |
 | directory            | string  | the directory of the parse request - for debugging purposes                                                                                                                                                           |
 | already_deferred     | boolean | whether or not [defer](#advanced-functions) was called during this parse, if so then file-browser will not try to query any more parsers after receiving the result - set automatically, but can be manually disabled |
 | yield                | method  | a wrapper around `coroutine.yield()` - see [coroutines](#coroutines)                                                                                                                                                  |
@@ -114,9 +115,14 @@ Source can have the following values:
 | script-message | triggered by the `get-directory-contents` script-message                                                |
 | addon          | caused by an addon calling the `parse_directory` API function - note that addons can set a custom state |
 
-Note that all calls to any `parse` function during a specific parse request will be given the same parse_state table.
-This theoretically allows parsers to communicate with parsers of a lower priority (or modify how they see source information),
-but no guarantees are made that specific keys will remain unused by the API.
+The `properties` table is designed to be used to send options to parsers.
+It is recommended that addons nest their properties within a second table to avoid conflicts,
+for example the in-built cache parser checks the `properties.cache.use` field,
+and if set will either forcibly enable or bypass the cache for that particular parse.
+All calls to any `parse` function during a specific parse request will be given the same parse_state table.
+This allows parsers to communicate with parsers of a lower priority by modifying the table.
+
+Be aware that this is still an experimental feature, so any properties used by 1st party addons may change at any time.
 
 #### Coroutines
 
@@ -221,14 +227,16 @@ Below is a table of suggested priority ranges:
 
 | Range   | Suggested Use                                                                                  | Example parsers                                |
 |---------|------------------------------------------------------------------------------------------------|------------------------------------------------|
-| 0-20    | parsers that purely modify the results of other parsers                                        | [m3u-fixer](m3u-browser.lua)                   |
-| 21-40   | virtual filesystems which need to link to the results of other parsers                         | [favourites](favourites.lua)                   |
+| 0       | priority of the internal cache addon that caches the results of other parsers                  | [cache](../modules/addons/cache.lua)           |
+| 1-20    | parsers that purely modify the results of other parsers                                        | [url-decode](../addons/url-decode.lua)         |
+| 21-40   | virtual filesystems which need to link to the results of other parsers                         | [favourites](../addons/favourites.lua)         |
 | 41-50   | to support specific sites or systems which can be inferred from the path                       |                                                |
-| 51-80   | limitted support for specific protocols which requires complex parsing to verify compatability | [apache](apache-browser.lua)                   |
-| 81-90   | parsers that only need to modify the results of full parsers                                   | [home-label](home-label.lua)                   |
-| 91-100  | use for parsers which fully support a non-native protocol with absolutely no overlap           | [ftp](ftp-browser.lua), [m3u](m3u-browser.lua) |
-| 101-109 | replacements for the native file parser or fallbacks for the full parsers                      | [powershell](powershell.lua)                   |
-| 110     | priority of the native file parser - don't use                                                 |                                                |
+| 51-70   |                                                                                                |                                                |
+| 71-80   | limitted support for specific protocols which requires complex parsing to verify compatability | [apache](../addons/apache-browser.lua)         |
+| 81-90   | parsers that only need to modify the results of full parsers                                   | [home-label](../modules/addons/home-label.lua) |
+| 91-100  | use for parsers which fully support a non-native protocol with absolutely no overlap           | [ftp](../addons/ftp-browser.lua)               |
+| 101-109 | replacements for the native file parser or fallbacks for the full parsers                      | [ls](../modules/addons/ls.lua)                 |
+| 110     | priority of the native file parser - don't use                                                 | [file](../modules/addons/file.lua)             |
 | 111+    | fallbacks for native parser - potentially alternatives to the default root                     |                                                |
 
 ## Keybinds
@@ -445,7 +453,7 @@ Adds the given extension to the default extension filter whitelist. Can only be 
 
 #### `fb.browse_directory(directory: string, open_browser: bool = true): coroutine`
 
-Clears the cache and opens the given directory in the browser.
+Opens the given directory in the browser. The cache is never used.
 If the `open_browser` argument is truthy or `nil` then the browser will be opened
 if it is currently closed. If `open_browser` is `false` then the directory will
 be opened in the background.
@@ -526,8 +534,10 @@ Must be called from inside a [coroutine](#coroutines).
 This function allows addons to request the contents of directories from the loaded parsers. There are no protections
 against infinite recursion, so be careful about calling this from within another parse.
 
-Do not use the same `parse` table for multiple parses, state values for the two operations may intefere with each other
-and cause undefined behaviour. If the `parse.source` field is not set then it will be set to `"addon"`.
+Note that the parse does not use the actual table passed to this function,
+values are copied out. This means that, in practice, only the `source` and
+`properties` fields can be used.
+If the `parse.source` field is not set then it will be set to `"addon"`.
 
 Note that this function is for creating new parse operations, if you wish to create virtual directories or modify
 the results of other parsers then use [`defer`](#parserdeferdirectory-string-list_table-opts_table--nil).
@@ -550,10 +560,16 @@ that were removed.
 
 ### Advanced Functions
 
-#### `fb.clear_cache(): void`
+#### `fb.clear_cache(directories?: string[]): void`
 
 Clears the directory cache. Use this if you are modifying the contents of directories other
 than the current one to ensure that their contents will be rescanned when next opened.
+An an array of directory strings is passed to the function only those directories
+will be cleared from the cache.
+The cache is cleared asynchronously, it may not, and probably will not, have been cleared
+when the function returns. This may change in the future.
+
+The cache is implemented as an [internal parser](../modules/parsers/cache.lua).
 
 #### `fb.coroutine.assert(err?: string): coroutine`
 
@@ -646,9 +662,14 @@ any additional arguments. The (not yet started) coroutine is returned by the fun
 
 #### `fb.rescan(): coroutine`
 
-Rescans the current directory. Equivalent to Ctrl+r without the cache refresh for higher level directories.
+Rescans the current directory. Equivalent to Ctrl+r.
 Returns the coroutine of the upcoming parse operation. The parse is queued and run when the script thread next goes idle,
 allowing one to store this value and use it to identify the triggered parse operation.
+
+#### `fb.rescan_await(): coroutine`
+
+Same as `fb.rescan()`, but if called from within a coroutine then the function will not
+return until the scan operation is complete.
 
 #### `fb.redraw(): void`
 
@@ -859,8 +880,9 @@ Used for custom-keybind filtering.
 
 The current directory open in the browser.
 
-#### `fb.get_dvd_device(): string`
+#### ~~`fb.get_dvd_device(): string`~~
 
+*DEPRECATED*.
 The current dvd-device as reported by mpv's `dvd-device` property.
 Formatted to work with file-browser.
 
@@ -869,6 +891,17 @@ Formatted to work with file-browser.
 Returns the set of valid extensions after applying the user's whitelist/blacklist options.
 The table is in the form `{ mkv = true, mp3 = true, ... }`.
 Sub extensions, audio extensions, and parseable extensions are all included in this set.
+
+#### `fb.get_history(): string[]`
+
+Returns the browser history.
+The history is a linear list of visited directories from oldest to newest.
+If the user changes directories while the current history position is not the head of the list,
+any later directories get cleared and the new directory becomes the new head.
+
+#### `fb.get_history_index(): number`
+
+Returns the index of the current history position.
 
 #### `fb.get_list(): list_table`
 
@@ -899,6 +932,11 @@ Every parse operation is guaranteed to have a unique coroutine.
 Returns a set of extensions like [`fb.get_extensions`](#fbget_extensions-table) but for extensions that are
 treated as parseable by the browser.
 All of these are included in `fb.get_extensions`.
+
+#### `fb.get_platform(): string`
+
+Returns the contents of the `platform` property on mpv v0.36+,
+and `windows`, `darwin`, or `other` on older versions.
 
 #### `fb.get_root(): list_table`
 
@@ -943,6 +981,14 @@ The index of the parser in order of preference (based on the priority value).
 
 ### Setters
 
+#### `fb.set_history_index(pos: number): number | false`
+
+Sets the current index in the browser history and triggers the browser to asynchronously
+load that directory.
+If `pos` is out of bounds, it gets clamped to 1 and the history length. The return
+value is the actual history index that the browser ended up.
+If `pos` is not a number, or if the history is empty, then returns `false`.
+
 #### `fb.set_selected_index(pos: number): number | false`
 
 Sets the cursor position and returns the new index.
@@ -950,9 +996,14 @@ If the input is not a number return false, if the input is out of bounds move it
 
 ## Examples
 
-For standard addons that add support for non-native filesystems, but otherwise don't do anything fancy, see [ftp-browser](ftp-browser.lua) and [apache-browser](apache-browser.lua).
+The internal [file](../modules/addons/file.lua), [ls](../modules/addons/ls.lua), and [windir](../modules/addons/windir.lua) addons provide
+support for browsing the native filesystem.
 
-For more simple addons that make a few small modifications to how other parsers are displayed, see [home-label](home-label.lua).
+For standard addons that add support for non-native filesystems, but otherwise don't do anything fancy, see [ftp-browser](../addons/ftp-browser.lua) and [apache-browser](../addons/apache-browser.lua).
+
+For more simple addons that make a few small modifications to how other parsers are displayed, see [home-label](../modules/addons/home-label.lua).
 
 For more complex addons that maintain their own virtual directory structure, see
-[favourites](favourites.lua).
+[favourites](../addons/favourites.lua).
+
+

@@ -3,8 +3,6 @@
 
 -- Maximum number of characters for bookmark name
 local maxChar = 100
--- Number of bookmarks to be displayed per page
-local bookmarksPerPage = 10
 -- Whether to close the Bookmarker menu after loading a bookmark
 local closeAfterLoad = true
 -- Whether to close the Bookmarker menu after replacing a bookmark
@@ -20,16 +18,30 @@ local bookmarkerName = "bookmarker.json"
 
 -- All the "global" variables and utilities; don't touch these
 local utils = require 'mp.utils'
+local assdraw = require 'mp.assdraw'
 local styleOn = mp.get_property("osd-ass-cc/0")
 local styleOff = mp.get_property("osd-ass-cc/1")
+local bookmarkOverlay = mp.create_osd_overlay("ass-events")
+bookmarkOverlay.z = 1200
 local bookmarks = {}
 local currentSlot = 0
-local currentPage = 1
-local maxPage = 1
 local active = false
 local mode = "none"
 local bookmarkStore = {}
 local oldSlot = 0
+local timer
+local confirm_clear_all = false
+local bookmarkButton = {}
+
+local function notify(message)
+  if message == nil or message == "" then return end
+  local plain = tostring(message):gsub(styleOn, ""):gsub(styleOff, "")
+  plain = plain:gsub("{\\[^}]*}", "")
+  if plain ~= "" then
+    mp.commandv("script-message-to", "mpv_toast", "notify",
+                "书签", plain, "3.5")
+  end
+end
 
 -- // Controls \\ --
 
@@ -41,8 +53,15 @@ local bookmarkerControls = {
   UP = function() jumpSlot(-1) end,
   j = function() jumpSlot(1) end,
   k = function() jumpSlot(-1) end,
-  RIGHT = function() jumpPage(1) end,
-  LEFT = function() jumpPage(-1) end,
+  WHEEL_UP = function() jumpSlot(-1) end,
+  WHEEL_DOWN = function() jumpSlot(1) end,
+  LEFT = function() end,
+  RIGHT = function() end,
+  ["SHIFT+UP"] = function() jumpSlot(-1) end,
+  ["SHIFT+DOWN"] = function() jumpSlot(1) end,
+  ["SHIFT+LEFT"] = function() end,
+  ["SHIFT+RIGHT"] = function() end,
+  MBTN_LEFT = function() handleBookmarkMouseClick() end,
   O = function() addBookmark() end,
   -- O = function() mode="save" typerStart() end,
   p = function() mode="replace" typerStart() end,
@@ -58,8 +77,10 @@ local bookmarkerControls = {
 local bookmarkerFlags = {
   DOWN = {repeatable = true},
   UP = {repeatable = true},
-  RIGHT = {repeatable = true},
-  LEFT = {repeatable = true}
+  WHEEL_UP = {repeatable = true},
+  WHEEL_DOWN = {repeatable = true},
+  ["SHIFT+UP"] = {repeatable = true},
+  ["SHIFT+DOWN"] = {repeatable = true}
 }
 
 -- Activate the custom controls
@@ -195,8 +216,13 @@ local moverControls = {
   ESC = function() moverExit() end,
   DOWN = function() jumpSlot(1) end,
   UP = function() jumpSlot(-1) end,
-  RIGHT = function() jumpPage(1) end,
-  LEFT = function() jumpPage(-1) end,
+  LEFT = function() end,
+  RIGHT = function() end,
+  ["SHIFT+UP"] = function() jumpSlot(-1) end,
+  ["SHIFT+DOWN"] = function() jumpSlot(1) end,
+  ["SHIFT+LEFT"] = function() end,
+  ["SHIFT+RIGHT"] = function() end,
+  MBTN_LEFT = function() handleBookmarkMouseClick() end,
   s = function() addBookmark() end,
   m = function() moverCommit() end,
   ENTER = function() moverCommit() end,
@@ -206,8 +232,8 @@ local moverControls = {
 local moverFlags = {
   DOWN = {repeatable = true},
   UP = {repeatable = true},
-  RIGHT = {repeatable = true},
-  LEFT = {repeatable = true}
+  ["SHIFT+UP"] = {repeatable = true},
+  ["SHIFT+DOWN"] = {repeatable = true}
 }
 
 -- Function to activate the Mover
@@ -316,74 +342,34 @@ function bookmarkExists(slot)
   return (slot >= 1 and slot <= #bookmarks)
 end
 
--- Calculates the current page and the total number of pages
+-- Keep the selected bookmark index valid.
 function calcPages()
-  currentPage = math.floor((currentSlot - 1) / bookmarksPerPage) + 1
-  if currentPage == 0 then currentPage = 1 end
-  maxPage = math.floor((#bookmarks - 1) / bookmarksPerPage) + 1
-  if maxPage == 0 then maxPage = 1 end
-end
-
--- Get the amount of bookmarks on the specified page
-function getAmountBookmarksOnPage(page)
-  local n = bookmarksPerPage
-  if page == maxPage then n = #bookmarks % bookmarksPerPage end
-  if n == 0 then n = bookmarksPerPage end
-  if #bookmarks == 0 then n = 0 end
-  return n
-end
-
--- Get the index of the first slot on the specified page
-function getFirstSlotOnPage(page)
-  return (page - 1) * bookmarksPerPage + 1
-end
-
--- Get the index of the last slot on the specified page
-function getLastSlotOnPage(page)
-  local endSlot = getFirstSlotOnPage(page) + getAmountBookmarksOnPage(page) - 1
-  if endSlot > #bookmarks then endSlot = #bookmarks end
-  return endSlot
+  if #bookmarks == 0 then
+    currentSlot = 0
+  elseif currentSlot < 1 then
+    currentSlot = 1
+  elseif currentSlot > #bookmarks then
+    currentSlot = #bookmarks
+  end
 end
 
 -- Jumps a certain amount of slots forward or backwards in the bookmarks list
 -- Keeps in mind if the current mode is to move bookmarks
 function jumpSlot(i)
+  confirm_clear_all = false
   if mode == "move" then
     oldSlot = currentSlot
     bookmarkStore = bookmarks[oldSlot]
   end
 
   currentSlot = currentSlot + i
-  local startSlot = getFirstSlotOnPage(currentPage)
-  local endSlot = getLastSlotOnPage(currentPage)
-
-  if currentSlot < startSlot then currentSlot = endSlot end
-  if currentSlot > endSlot then currentSlot = startSlot end
-
-  if mode == "move" then
-    table.remove(bookmarks, oldSlot)
-    table.insert(bookmarks, currentSlot, bookmarkStore)
+  if #bookmarks == 0 then
+    currentSlot = 0
+  elseif currentSlot < 1 then
+    currentSlot = 1
+  elseif currentSlot > #bookmarks then
+    currentSlot = #bookmarks
   end
-
-  displayBookmarks()
-end
-
--- Jumps a certain amount of pages forward or backwards in the bookmarks list
--- Keeps in mind if the current mode is to move bookmarks
-function jumpPage(i)
-  if mode == "move" then
-    oldSlot = currentSlot
-    bookmarkStore = bookmarks[oldSlot]
-  end
-
-  local oldPos = currentSlot - getFirstSlotOnPage(currentPage) + 1
-  currentPage = currentPage + i
-  if currentPage < 1 then currentPage = maxPage + currentPage end
-  if currentPage > maxPage then currentPage = currentPage - maxPage end
-
-  local bookmarksOnPage = getAmountBookmarksOnPage(currentPage)
-  if oldPos > bookmarksOnPage then oldPos = bookmarksOnPage end
-  currentSlot = getFirstSlotOnPage(currentPage) + oldPos - 1
 
   if mode == "move" then
     table.remove(bookmarks, oldSlot)
@@ -504,7 +490,8 @@ end
 -- Add the current position as a bookmark to the global table and then saves it
 -- Returns the slot of the newly added bookmark
 -- Returns -1 if there's an error
-function addBookmark(name)
+function addBookmark(name, show_panel)
+  confirm_clear_all = false
   local bookmark = makeBookmark(name)
   if bookmark == nil then
     abort(styleOn.."{\\c&H0000FF&}{\\b1}Can't find the media file to create the bookmark for")
@@ -516,7 +503,7 @@ function addBookmark(name)
 
   calcPages()
   saveBookmarks()
-  displayBookmarks()
+  if show_panel ~= false then displayBookmarks() end
   return #bookmarks
 end
 
@@ -560,10 +547,15 @@ end
 
 -- Quickly saves a bookmark without bringing up the menu
 function quickSave()
-  if not active then
-    loadBookmarks()
-    local slot = addBookmark()
-    if slot > 0 then mp.osd_message("Saved new bookmark at slot " .. slot) end
+  if active and mode ~= "none" then return end
+
+  if not active then loadBookmarks() end
+  local slot = addBookmark(nil, false)
+  if slot > 0 then
+    currentSlot = slot
+    calcPages()
+    if active then displayBookmarks() end
+    notify("已添加书签：" .. slot)
   end
 end
 
@@ -572,7 +564,7 @@ function quickLoad()
   if not active then
     loadBookmarks()
     local slot = #bookmarks
-    if slot > 0 then mp.osd_message("Loaded bookmark at slot " .. slot) end
+    if slot > 0 then notify("已加载书签：" .. slot) end
     jumpToBookmark(slot)
   end
 end
@@ -606,28 +598,145 @@ function jumpToBookmark(slot)
   end
 end
 
--- Displays the current page of bookmarks
-function displayBookmarks()
-  -- Determine which slot is the first and last on the current page
-  local startSlot = getFirstSlotOnPage(currentPage)
-  local endSlot = getLastSlotOnPage(currentPage)
-
-  -- Prepare the text to display and display it
-  local display = styleOn .. "{\\b1}Bookmarks page " .. currentPage .. "/" .. maxPage .. ":{\\b0}"
-  for i = startSlot, endSlot do
-    local btext = displayName(bookmarks[i]["name"])
-    local selection = ""
-    if i == currentSlot then
-      selection = "{\\b1}{\\c&H00FFFF&}>"
-      if mode == "move" then btext = "----------------" end
-      btext = btext
-    end
-    display = display .. "\n" .. selection .. i .. ": " .. btext .. "{\\r}"
+local function hideBookmarkPanel()
+  if bookmarkOverlay.data ~= "" then
+    bookmarkOverlay.data = ""
+    bookmarkOverlay:update()
   end
-  mp.osd_message(display, rate)
 end
 
-local timer = mp.add_periodic_timer(rate * 0.95, displayBookmarks)
+local function renderBookmarkPanel(title, lines)
+  local real_w, real_h = mp.get_osd_size()
+  if real_w == 0 or real_h == 0 then
+    mp.osd_message(title .. "\n" .. table.concat(lines, "\n"), rate)
+    return
+  end
+
+  local h = 720
+  local w = math.ceil(h * (real_w / real_h))
+  local font_size = 30
+  local line_height = math.ceil(font_size * 1.35)
+  local padding = 22
+  local panel_width = math.min(820, w - 100)
+  local footer_height = 58
+  local panel_height = math.min(h - 80,
+    (#lines + 1) * line_height + padding * 2 + footer_height)
+  local panel_x = math.floor((w - panel_width) / 2)
+  local panel_y = math.floor((h - panel_height) / 2)
+  local button_width = 160
+  local button_height = 36
+  local button_x = panel_x + panel_width - padding - button_width
+  local button_y = panel_y + panel_height - padding - button_height
+  local ass = assdraw.ass_new()
+
+  -- Floating shadow.
+  ass:new_event()
+  ass:an(7)
+  ass:pos(panel_x + 7, panel_y + 9)
+  ass:append("{\\rDefault\\an7\\1c&H000000&\\1a&H58&\\bord0\\blur8}")
+  ass:draw_start()
+  ass:round_rect_cw(0, 0, panel_width, panel_height, 10, 10)
+  ass:draw_stop()
+
+  -- Gruvbox Dark Hard floating panel.
+  ass:new_event()
+  ass:an(7)
+  ass:pos(panel_x, panel_y)
+  ass:append("{\\rDefault\\an7\\1c&H21201D&\\1a&H08&\\bord1.4\\3c&H454950&\\blur0}")
+  ass:draw_start()
+  ass:round_rect_cw(0, 0, panel_width, panel_height, 10, 10)
+  ass:draw_stop()
+
+  ass:new_event()
+  ass:an(7)
+  ass:pos(panel_x + padding, panel_y + padding)
+  ass:append("{\\q2\\fnSource Han Sans CN\\fs30\\b1\\bord0\\1c&HB2DBEB&}")
+  ass:append(string.format("{\\clip(%f,%f,%f,%f)}",
+    panel_x + padding, panel_y + padding,
+    panel_x + panel_width - padding,
+    panel_y + panel_height - padding - footer_height))
+  ass:append("{\\1c&H2FBDFA&}" .. title .. "{\\1c&HB2DBEB&}\\N"
+             .. table.concat(lines, "\\N"))
+
+  ass:new_event()
+  ass:an(7)
+  ass:pos(button_x, button_y)
+  ass:append(confirm_clear_all
+    and "{\\rDefault\\an7\\1c&H1D24CC&\\1a&H00&\\bord1.2\\3c&HFB4934&\\blur0}"
+    or "{\\rDefault\\an7\\1c&H3C3836&\\1a&H00&\\bord1.2\\3c&H665C54&\\blur0}")
+  ass:draw_start()
+  ass:round_rect_cw(0, 0, button_width, button_height, 6, 6)
+  ass:draw_stop()
+
+  ass:new_event()
+  ass:an(5)
+  ass:pos(button_x + button_width / 2, button_y + button_height / 2)
+  ass:append("{\\q2\\fnSource Han Sans CN\\fs20\\b1\\bord0\\1c&HFBF1C7&}")
+  ass:append(confirm_clear_all and "确认清空全部" or "清空全部")
+
+  bookmarkButton = {
+    x = button_x,
+    y = button_y,
+    width = button_width,
+    height = button_height,
+  }
+
+  bookmarkOverlay.data = ass.text
+  bookmarkOverlay:update()
+end
+
+-- Displays the current page of bookmarks
+function displayBookmarks()
+  local maxRows = 11
+  local firstSlot = math.max(1, currentSlot - math.floor(maxRows / 2))
+  firstSlot = math.min(firstSlot, math.max(1, #bookmarks - maxRows + 1))
+  local lastSlot = math.min(#bookmarks, firstSlot + maxRows - 1)
+
+  local lines = {}
+  for i = firstSlot, lastSlot do
+    local btext = displayName(bookmarks[i]["name"])
+    if i == currentSlot then
+      if mode == "move" then btext = "----------------" end
+      lines[#lines + 1] = "{\\1c&H9B86D3&}➤  " .. i .. ": " .. btext
+    else
+      lines[#lines + 1] = "{\\1c&HB2DBEB&}○  " .. i .. ": " .. btext
+    end
+  end
+
+  if #lines == 0 then lines[1] = "{\\1c&H928374&}暂无书签" end
+  local position = #bookmarks > 0 and (currentSlot .. "/" .. #bookmarks) or "0/0"
+  renderBookmarkPanel("书签  " .. position, lines)
+end
+
+function handleBookmarkMouseClick()
+  local pos = mp.get_property_native("mouse-pos")
+  if not pos or not pos.hover or not bookmarkButton.x then return end
+
+  local scale = math.max(1, mp.get_property_number("osd-height", 720) / 720)
+  local x = pos.x / scale
+  local y = pos.y / scale
+  if x >= bookmarkButton.x and x <= bookmarkButton.x + bookmarkButton.width and
+     y >= bookmarkButton.y and y <= bookmarkButton.y + bookmarkButton.height then
+    if #bookmarks == 0 then return end
+    if confirm_clear_all then
+      clearAllBookmarks()
+    else
+      confirm_clear_all = true
+      displayBookmarks()
+    end
+  end
+end
+
+function clearAllBookmarks()
+  bookmarks = {}
+  currentSlot = 0
+  confirm_clear_all = false
+  saveBookmarks()
+  displayBookmarks()
+  notify("已清空所有书签")
+end
+
+timer = mp.add_periodic_timer(rate * 0.95, displayBookmarks)
 timer:kill()
 
 -- Commits the message entered with the Typer with custom scripts preceding it
@@ -675,6 +784,7 @@ function typerStart()
 
   deactivateControls("bookmarker", bookmarkerControls)
   timer:kill()
+  hideBookmarkPanel()
   activateTyper()
   if mode == "rename" then typerText = bookmarks[currentSlot]["name"] end
   if mode == "filepath" then typerText = bookmarks[currentSlot]["path"] end
@@ -685,11 +795,13 @@ end
 -- Aborts the program with an optional error message
 function abort(message)
   mode = "none"
+  confirm_clear_all = false
   moverExit(true)
   deactivateTyper()
   deactivateControls("bookmarker", bookmarkerControls)
   timer:kill()
-  mp.osd_message(message)
+  hideBookmarkPanel()
+  notify(message)
   active = false
 end
 
@@ -698,6 +810,7 @@ function handler()
   if active then
     abort("")
   else
+    confirm_clear_all = false
     activateControls("bookmarker", bookmarkerControls, bookmarkerFlags)
     loadBookmarks()
     displayBookmarks()

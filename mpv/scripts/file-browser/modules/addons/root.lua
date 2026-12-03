@@ -1,9 +1,10 @@
+-- This file is an internal file-browser addon.
+-- It should not be imported like a normal module.
 
 local g = require 'modules.globals'
 
---parser object for the root
---not inserted to the parser list as it has special behaviour
---it does get added to parsers under its ID to prevent confusing duplicates
+---Parser for the root.
+---@type ParserConfig
 local root_parser = {
     name = "root",
     priority = math.huge,

@@ -1,9 +1,10 @@
 local utils = require 'mp.utils'
 local lastopenFileName = "lastopen.json"
 
-local styleOn = mp.get_property("osd-ass-cc/0")
-local styleOff = mp.get_property("osd-ass-cc/1")
-
+local function notify(title, message, duration)
+    mp.commandv("script-message-to", "mpv_toast", "notify",
+                title, message, tostring(duration or 3.5))
+end
 
 -- Check if the operating system is Windows
 function isWindows()
@@ -80,18 +81,29 @@ local function load_data()
     if data then
         if data.path and file_exists(data.path) then
           mp.commandv("loadfile", parsePath(data.path), "replace", -1)
-          local message = styleOn.."{\\b1}Last Open load:\n"..data.path.."{\\b0}"..styleOff
-          mp.osd_message(message)
+          notify("上次播放", "正在打开\n" .. data.path)
         elseif not file_exists(data.path) then
-            mp.osd_message('File not found: '..data.path)
+            notify("上次播放", "文件不存在\n" .. data.path)
         else
-            mp.osd_message('Failed to parse lastopen.json')
+            notify("上次播放", "无法解析 lastopen.json")
         end
     else
-        mp.osd_message('No lastopen.json found')
+        notify("上次播放", "没有上次播放记录")
     end
 end
 
+local function dispatch()
+    local idle = mp.get_property_native("idle-active")
+    local path = mp.get_property("path")
+
+    if idle or path == nil or path == "" then
+        load_data()
+    else
+        mp.commandv("script-binding", "playlistmanager/playfile")
+    end
+end
+
+mp.add_key_binding(nil, "dispatch", dispatch)
 mp.register_event('start-file', save_data)
 
 mp.register_script_message("lastopen", load_data)
