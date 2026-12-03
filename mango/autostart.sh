@@ -7,6 +7,7 @@ systemctl --user restart xdg-desktop-portal &
 # /usr/sbin/xwayland-satellite :11 &
 
 # /usr/lib/xdg-desktop-portal-wlr  >/dev/null 2>&1 &
+# /usr/lib/xdg-desktop-portal-termfilechooser -r &
 
 # dms shell
 # dms run >/dev/null 2>&1 &
@@ -18,7 +19,7 @@ systemctl --user restart xdg-desktop-portal &
 # qs -c noctalia-shell >/dev/null 2>&1 &
 
 # # notify
-swaync -c ~/.config/mango/swaync/config.json -s ~/.config/mango/swaync/style/style.scss >/dev/null 2>&1 &
+swaync -c ~/.config/mango/swaync/config.json -s ~/.config/mango/swaync/style.css >/dev/null 2>&1 &
 # mako &
 #
 # # night light
@@ -29,7 +30,8 @@ swaybg -i ~/.config/mango/wallpaper/snow.jpg >/dev/null 2>&1 &
 # swaybg -i ~/.config/mango/wallpaper/tk.jpeg >/dev/null 2>&1 &
 
 # # top bar
-waybar -c ~/.config/mango/waybar/config.jsonc -s ~/.config/mango/waybar/style.css >/dev/null 2>&1 &
+# waybar -c ~/.config/mango/waybar/config.jsonc -s ~/.config/mango/waybar/style.css >/dev/null 2>&1 &
+mangobar -c ~/.config/mango/mangobar/config.jsonc -s ~/.config/mango/mangobar/style.css 2>&1 &
 #
 #
 # # xwayland dpi scale
@@ -70,7 +72,6 @@ sway-audio-idle-inhibit >/dev/null 2>&1 &
 swayosd-server >/dev/null 2>&1 &
 
 # foot --server &
-wswitch --daemon &
 
 # otd-daemon &
 

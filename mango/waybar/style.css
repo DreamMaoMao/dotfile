@@ -277,6 +277,11 @@ window#waybar.empty #window {
     color: @color-widget-clock-fg;
 }
 
+#clock.date {
+    background: linear-gradient(to top, @color-widget-network-bg, mix(@color-widget-network-bg, @color-gradient-fade, 0.25));
+    color: @color-widget-network-fg;
+}
+
 #battery {
     background: linear-gradient(to top, @color-widget-battery-bg, mix(@color-widget-battery-bg, @color-gradient-fade, 0.25));
     color: @color-widget-battery-fg;

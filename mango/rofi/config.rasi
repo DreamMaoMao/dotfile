@@ -20,6 +20,7 @@
 configuration {
     font: "Maple Mono NF CN bold 18";
     modi: "drun";
+    click-to-exit: false;
     show-icons: true;
     sort: true;
     sorting-method:"fzf";
