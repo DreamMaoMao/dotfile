@@ -27,8 +27,6 @@ local bookmarks = {}
 local currentSlot = 0
 local active = false
 local mode = "none"
-local bookmarkStore = {}
-local oldSlot = 0
 local timer
 local confirm_clear_all = false
 local bookmarkButton = {}
@@ -53,6 +51,12 @@ local bookmarkerControls = {
   UP = function() jumpSlot(-1) end,
   j = function() jumpSlot(1) end,
   k = function() jumpSlot(-1) end,
+  J = function() jumpSlot(1) end,
+  K = function() jumpSlot(-1) end,
+  h = function() end,
+  H = function() end,
+  l = function() end,
+  L = function() end,
   WHEEL_UP = function() jumpSlot(-1) end,
   WHEEL_DOWN = function() jumpSlot(1) end,
   LEFT = function() end,
@@ -65,9 +69,7 @@ local bookmarkerControls = {
   O = function() addBookmark() end,
   -- O = function() mode="save" typerStart() end,
   p = function() mode="replace" typerStart() end,
-  r = function() mode="rename" typerStart() end,
   f = function() mode="filepath" typerStart() end,
-  m = function() mode="move" moverStart() end,
   d = function() mode="delete" typerStart() end,
   DEL = function() mode="delete" typerStart() end,
   ENTER = function() jumpToBookmark(currentSlot) end,
@@ -77,6 +79,10 @@ local bookmarkerControls = {
 local bookmarkerFlags = {
   DOWN = {repeatable = true},
   UP = {repeatable = true},
+  j = {repeatable = true},
+  k = {repeatable = true},
+  J = {repeatable = true},
+  K = {repeatable = true},
   WHEEL_UP = {repeatable = true},
   WHEEL_DOWN = {repeatable = true},
   ["SHIFT+UP"] = {repeatable = true},
@@ -192,8 +198,6 @@ function typer(s)
     preMessage = styleOn.."{\\b1}Type \"y\" to replace the following bookmark:{\\b0}\n"..displayName(bookmarks[currentSlot]["name"])..styleOff
   elseif mode == "delete" then
     preMessage = styleOn.."{\\b1}Type \"y\" to delete the following bookmark:{\\b0}\n"..displayName(bookmarks[currentSlot]["name"])..styleOff
-  elseif mode == "rename" then
-    preMessage = styleOn.."{\\b1}Rename an existing bookmark:{\\b0}"..styleOff
   elseif mode == "filepath" then
     preMessage = styleOn.."{\\b1}Change the bookmark's filepath:{\\b0}"..styleOff
   end
@@ -207,62 +211,6 @@ function typer(s)
   postMessage = postMessage:sub(1,postMessage:len()-1)
 
   mp.osd_message(preMessage.."\n"..postMessage:sub(1,split)..styleOn.."{\\c&H00FFFF&}{\\b1}|{\\r}"..styleOff..postMessage:sub(split+1), 9999)
-end
-
--- // Mover \\ --
-
--- Controls for the Mover
-local moverControls = {
-  ESC = function() moverExit() end,
-  DOWN = function() jumpSlot(1) end,
-  UP = function() jumpSlot(-1) end,
-  LEFT = function() end,
-  RIGHT = function() end,
-  ["SHIFT+UP"] = function() jumpSlot(-1) end,
-  ["SHIFT+DOWN"] = function() jumpSlot(1) end,
-  ["SHIFT+LEFT"] = function() end,
-  ["SHIFT+RIGHT"] = function() end,
-  MBTN_LEFT = function() handleBookmarkMouseClick() end,
-  s = function() addBookmark() end,
-  m = function() moverCommit() end,
-  ENTER = function() moverCommit() end,
-  KP_ENTER = function() moverCommit() end
-}
-
-local moverFlags = {
-  DOWN = {repeatable = true},
-  UP = {repeatable = true},
-  ["SHIFT+UP"] = {repeatable = true},
-  ["SHIFT+DOWN"] = {repeatable = true}
-}
-
--- Function to activate the Mover
-function moverStart()
-  if bookmarkExists(currentSlot) then
-    deactivateControls("bookmarker", bookmarkerControls)
-    activateControls("mover", moverControls, moverFlags)
-    displayBookmarks()
-  else
-    abort(styleOn.."{\\c&H0000FF&}{\\b1}Can't find the bookmark at slot "..currentSlot)
-  end
-end
-
--- Function to commit the action of the Mover
-function moverCommit()
-  saveBookmarks()
-  moverExit()
-end
-
--- Function to deactivate the Mover
--- If isError is set, then it'll abort
-function moverExit(isError)
-  deactivateControls("mover", moverControls)
-  mode = "none"
-  if not isError then
-    loadBookmarks()
-    displayBookmarks()
-    activateControls("bookmarker", bookmarkerControls, bookmarkerFlags)
-  end
 end
 
 -- // General utilities \\ --
@@ -354,13 +302,8 @@ function calcPages()
 end
 
 -- Jumps a certain amount of slots forward or backwards in the bookmarks list
--- Keeps in mind if the current mode is to move bookmarks
 function jumpSlot(i)
   confirm_clear_all = false
-  if mode == "move" then
-    oldSlot = currentSlot
-    bookmarkStore = bookmarks[oldSlot]
-  end
 
   currentSlot = currentSlot + i
   if #bookmarks == 0 then
@@ -371,11 +314,6 @@ function jumpSlot(i)
     currentSlot = #bookmarks
   end
 
-  if mode == "move" then
-    table.remove(bookmarks, oldSlot)
-    table.insert(bookmarks, currentSlot, bookmarkStore)
-  end
-
   displayBookmarks()
 end
 
@@ -383,8 +321,7 @@ end
 -- Replaces %t with the timestamp of the bookmark
 -- Replaces %p with the time position of the bookmark
 function parseName(name)
-  local pos = 0
-  if mode == "rename" then pos = bookmarks[currentSlot]["pos"] else pos = mp.get_property_number("time-pos") end
+  local pos = mp.get_property_number("time-pos")
   name, _ = name:gsub("%%t", parseTime(pos))
   name, _ = name:gsub("%%p", pos)
   name = trimName(name)
@@ -458,6 +395,25 @@ function loadBookmarks()
   end
 
   if doReplace then bookmarks = newmarks end
+  local orderBefore = {}
+  for index, bookmark in ipairs(bookmarks) do
+    orderBefore[index] = bookmark
+    if bookmark.created_at == nil then
+      bookmark.created_at = index
+      doSave = true
+    end
+  end
+
+  -- Bookmarks are always displayed newest first.
+  table.sort(bookmarks, function(a, b)
+    return (a.created_at or 0) > (b.created_at or 0)
+  end)
+  for index, bookmark in ipairs(bookmarks) do
+    if orderBefore[index] ~= bookmark then
+      doSave = true
+      break
+    end
+  end
   if doSave then saveBookmarks() end
 
   if #bookmarks > 0 and currentSlot == 0 then currentSlot = 1 end
@@ -479,7 +435,8 @@ function makeBookmark(bname)
       name = parseName(bname),
       pos = mp.get_property_number("time-pos"),
       path = parsePath(mp.get_property("path")),
-      version = 2
+      version = 2,
+      created_at = os.time() + #bookmarks / 1000,
     }
     return bookmark
   else
@@ -497,14 +454,13 @@ function addBookmark(name, show_panel)
     abort(styleOn.."{\\c&H0000FF&}{\\b1}Can't find the media file to create the bookmark for")
     return -1
   end
-  table.insert(bookmarks, bookmark)
-
-  if #bookmarks == 1 then currentSlot = 1 end
+  table.insert(bookmarks, 1, bookmark)
+  currentSlot = 1
 
   calcPages()
   saveBookmarks()
   if show_panel ~= false then displayBookmarks() end
-  return #bookmarks
+  return 1
 end
 
 -- Edit a property of a bookmark at the specified slot
@@ -555,7 +511,7 @@ function quickSave()
     currentSlot = slot
     calcPages()
     if active then displayBookmarks() end
-    notify("已添加书签：" .. slot)
+    notify("书签添加成功")
   end
 end
 
@@ -696,7 +652,6 @@ function displayBookmarks()
   for i = firstSlot, lastSlot do
     local btext = displayName(bookmarks[i]["name"])
     if i == currentSlot then
-      if mode == "move" then btext = "----------------" end
       lines[#lines + 1] = "{\\1c&H9B86D3&}➤  " .. i .. ": " .. btext
     else
       lines[#lines + 1] = "{\\1c&HB2DBEB&}○  " .. i .. ": " .. btext
@@ -749,8 +704,6 @@ function typerCommit()
     status = replaceBookmark(currentSlot, makeBookmark(bookmarks[currentSlot]["name"]))
   elseif mode == "delete" and typerText == "y" then
     deleteBookmark(currentSlot)
-  elseif mode == "rename" then
-    editBookmark(currentSlot, "name", typerText)
   elseif mode == "filepath" then
     editBookmark(currentSlot, "path", typerText)
   end
@@ -772,7 +725,7 @@ function typerStart()
     abort(styleOn.."{\\c&H0000FF&}{\\b1}Can't find the media file to create the bookmark for")
     return -1
   end
-  if (mode == "replace" or mode == "rename" or mode == "filepath" or mode == "delete") and not bookmarkExists(currentSlot) then
+  if (mode == "replace" or mode == "filepath" or mode == "delete") and not bookmarkExists(currentSlot) then
     abort(styleOn.."{\\c&H0000FF&}{\\b1}Can't find the bookmark at slot "..currentSlot)
     return -1
   end
@@ -786,7 +739,6 @@ function typerStart()
   timer:kill()
   hideBookmarkPanel()
   activateTyper()
-  if mode == "rename" then typerText = bookmarks[currentSlot]["name"] end
   if mode == "filepath" then typerText = bookmarks[currentSlot]["path"] end
   typerPos = typerText:len()
   typer("")
@@ -796,7 +748,6 @@ end
 function abort(message)
   mode = "none"
   confirm_clear_all = false
-  moverExit(true)
   deactivateTyper()
   deactivateControls("bookmarker", bookmarkerControls)
   timer:kill()

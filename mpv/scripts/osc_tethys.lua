@@ -1681,10 +1681,6 @@ function Thumbnailer:start_worker_jobs()
     end
 end
 
-mp.register_event("start-file", function() Thumbnailer:on_start_file() end)
-mp.observe_property("video-dec-params", "native", function(name, params) Thumbnailer:on_video_change(params) end)
-
-
 -- osc_tethys ExecutableFinder checks
 ExecutableFinder.hasChecked = false
 ExecutableFinder.hasFfmpeg = false

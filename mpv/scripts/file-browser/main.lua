@@ -10,65 +10,110 @@
 
 local mp = require 'mp'
 
-local o = require 'modules.options'
+local modules
 
--- setting the package paths
-package.path = mp.command_native({"expand-path", o.module_directory}).."/?.lua;"..package.path
+-- The browser is user-triggered. Keep the main chunk small and load modules,
+-- addons, observers and script messages only when one of its entry points runs.
+local function initialize()
+    if modules then return modules end
 
-local addons = require 'modules.addons'
-local keybinds = require 'modules.keybinds'
-local setup = require 'modules.setup'
-local controls = require 'modules.controls'
-local observers = require 'modules.observers'
-local script_messages = require 'modules.script-messages'
+    local o = require 'modules.options'
 
-local input_loaded, input = pcall(require, "mp.input")
-local user_input_loaded, user_input = pcall(require, "user-input-module")
+    package.path = mp.command_native({"expand-path", o.module_directory})..
+                   "/?.lua;"..package.path
 
+    local addons = require 'modules.addons'
+    local keybinds = require 'modules.keybinds'
+    local setup = require 'modules.setup'
+    local controls = require 'modules.controls'
+    local observers = require 'modules.observers'
+    local script_messages = require 'modules.script-messages'
 
--- root and addon setup
-setup.root()
-addons.load_internal_addons()
-if o.addons then addons.load_external_addons() end
-addons.setup_addons()
+    local input_loaded, input = pcall(require, "mp.input")
+    local user_input_loaded, user_input = pcall(require, "user-input-module")
 
---these need to be below the addon setup in case any parsers add custom entries
-setup.extensions_list()
-setup.substitutions()
-keybinds.setup_keybinds()
+    -- root and addon setup
+    setup.root()
+    addons.load_internal_addons()
+    if o.addons then addons.load_external_addons() end
+    addons.setup_addons()
 
--- property observers
-mp.observe_property('path', 'string', observers.current_directory)
-if o.align_x == 'auto' then mp.observe_property('osd-align-x', 'string', observers.osd_align) end
-if o.align_y == 'auto' then mp.observe_property('osd-align-y', 'string', observers.osd_align) end
+    -- these need to be below the addon setup in case parsers add custom entries
+    setup.extensions_list()
+    setup.substitutions()
+    keybinds.setup_keybinds()
 
--- scripts messages
-mp.register_script_message('=>', script_messages.chain)
-mp.register_script_message('delay-command', script_messages.delay_command)
-mp.register_script_message('conditional-command', script_messages.conditional_command)
-mp.register_script_message('evaluate-expressions', script_messages.evaluate_expressions)
-mp.register_script_message('run-statement', script_messages.run_statement)
+    -- property observers
+    mp.observe_property('path', 'string', observers.current_directory)
+    if o.align_x == 'auto' then
+        mp.observe_property('osd-align-x', 'string', observers.osd_align)
+    end
+    if o.align_y == 'auto' then
+        mp.observe_property('osd-align-y', 'string', observers.osd_align)
+    end
 
-mp.register_script_message('browse-directory', controls.browse_directory)
-mp.register_script_message("get-directory-contents", script_messages.get_directory_contents)
+    -- Seed the current file before the first open; the observer is asynchronous.
+    observers.current_directory('path', mp.get_property('path'))
 
---declares the keybind to open the browser
-mp.add_key_binding('MENU','browse-files', controls.toggle)
-mp.add_key_binding('Ctrl+o','open-browser', controls.open)
+    modules = {
+        controls = controls,
+        script_messages = script_messages,
+        input_loaded = input_loaded,
+        input = input,
+        user_input_loaded = user_input_loaded,
+        user_input = user_input,
+    }
+    return modules
+end
 
-if input_loaded then
-    mp.add_key_binding("Alt+o", "browse-directory/get-user-input", function()
-        input.get({
+local function toggle()
+    initialize().controls.toggle()
+end
+
+local function open()
+    initialize().controls.open()
+end
+
+local function browse_directory_input()
+    local m = initialize()
+    if m.input_loaded then
+        m.input.get({
             prompt = "open directory:",
             id = "file-browser/browse-directory",
             submit = function(text)
-                controls.browse_directory(text)
-                input.terminate()
+                m.controls.browse_directory(text)
+                m.input.terminate()
             end
         })
-    end)
-elseif user_input_loaded then
-    mp.add_key_binding("Alt+o", "browse-directory/get-user-input", function()
-        user_input.get_user_input(controls.browse_directory, {request_text = "open directory:"})
-    end)
+    elseif m.user_input_loaded then
+        m.user_input.get_user_input(m.controls.browse_directory,
+                                    {request_text = "open directory:"})
+    end
 end
+
+local function script_message(name)
+    return function(...)
+        return initialize().script_messages[name](...)
+    end
+end
+
+local function browse_directory(...)
+    return initialize().controls.browse_directory(...)
+end
+
+-- Script messages remain registered at startup so existing callers keep working.
+mp.register_script_message('=>', script_message('chain'))
+mp.register_script_message('delay-command', script_message('delay_command'))
+mp.register_script_message('conditional-command', script_message('conditional_command'))
+mp.register_script_message('evaluate-expressions',
+                           script_message('evaluate_expressions'))
+mp.register_script_message('run-statement', script_message('run_statement'))
+mp.register_script_message('get-directory-contents',
+                           script_message('get_directory_contents'))
+mp.register_script_message('browse-directory', browse_directory)
+
+-- Key names and script bindings are unchanged for input.conf compatibility.
+mp.add_key_binding('MENU', 'browse-files', toggle)
+mp.add_key_binding('Ctrl+o', 'open-browser', open)
+mp.add_key_binding("Alt+o", "browse-directory/get-user-input",
+                   browse_directory_input)

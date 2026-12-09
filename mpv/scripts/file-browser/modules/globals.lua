@@ -88,7 +88,9 @@ globals.state = {
 
     multiselect_start = nil,
     initial_selection = nil,
-    selection = {}
+    selection = {},
+    find_active = false,
+    find_query = nil,
 }
 
 ---@class ParserRef

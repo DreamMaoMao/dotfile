@@ -1,8 +1,26 @@
 local assdraw = require "mp.assdraw"
 local utils = require "mp.utils"
 local msg = require "mp.msg"
-local initials_path = os.getenv("HOME") .. "/.config/mpv/scripts/modules/chinese_initials.lua"
-local chinese_initials = assert(dofile(initials_path))
+
+local chinese_initials
+local function get_chinese_initials()
+    if chinese_initials then return chinese_initials end
+
+    local initials_path = mp.command_native(
+        {"expand-path", "~~/script-modules/chinese_initials.lua"})
+    local ok, module = pcall(dofile, initials_path)
+    if ok and type(module) == "table" and module.matches then
+        chinese_initials = module
+    else
+        msg.warn("Could not load Chinese initials module: " .. tostring(module))
+        chinese_initials = {
+            matches = function(name, query)
+                return name:lower():find(query:lower(), 1, true) ~= nil
+            end,
+        }
+    end
+    return chinese_initials
+end
 
 local overlay = mp.create_osd_overlay("ass-events")
 overlay.z = 1200
@@ -13,6 +31,7 @@ local invalid_items = {}
 local selected = 1
 local active = false
 local search = ""
+local search_mode = false
 local confirm_all = false
 local geometry = {}
 local bindings = {}
@@ -173,11 +192,12 @@ end
 function update_filter()
     filtered = {}
     local needle = search:lower()
+    local initials = get_chinese_initials()
 
     for _, item in ipairs(items) do
         if needle == "" or
-           chinese_initials.matches(item.name, needle) or
-           chinese_initials.matches(item.path, needle) then
+           initials.matches(item.name, needle) or
+           initials.matches(item.path, needle) then
             filtered[#filtered + 1] = item
         end
     end
@@ -244,13 +264,19 @@ local function render()
     end
 
     ass:new_event()
+    ass:an(6)
+    ass:pos(panel_x + panel_width - padding, panel_y + padding + 14)
+    ass:append("{\\q2\\fnSource Han Sans CN\\fs24\\b0\\bord0\\1c&H2FACAA&}")
+    ass:append(search_mode and "(Esc退出搜索)" or "(i进入搜索)")
+
+    ass:new_event()
     ass:an(7)
     ass:pos(panel_x + padding, panel_y + padding + 42)
     ass:append("{\\q2\\fnSource Han Sans CN\\fs30\\b0}")
-    if search ~= "" then
-        ass:append("{\\1c&H8EB8D1&}" .. escape_ass(search) .. "_")
-    else
-        ass:append("{\\1c&H928374&}直接输入以搜索")
+    if search_mode then
+        ass:append("{\\1c&H8EB8D1&}搜索：" .. escape_ass(search) .. "_")
+    elseif search ~= "" then
+        ass:append("{\\1c&H8EB8D1&}搜索：" .. escape_ass(search))
     end
 
     if #filtered == 0 then
@@ -297,7 +323,9 @@ local function render()
     ass:an(4)
     ass:pos(panel_x + padding, footer_y + button_height / 2)
     ass:append("{\\q2\\fnSource Han Sans CN\\fs18\\b0\\bord0\\1c&H928374&}")
-    ass:append("↑↓ 选择   Enter 打开   / 搜索")
+    ass:append(search_mode
+        and "方向键选择   Enter 打开   Esc 退出搜索"
+        or "↑↓/jk 选择   Enter 打开   i 搜索   Esc 关闭")
 
     -- Clear every watch-later entry.
     ass:new_event()
@@ -345,6 +373,7 @@ end
 
 local function close_menu()
     active = false
+    search_mode = false
     confirm_all = false
     remove_bindings()
     overlay.data = ""
@@ -441,10 +470,32 @@ local function open_menu()
     end
 
     search = ""
+    search_mode = false
     confirm_all = false
     selected = 1
     load_items()
     active = true
+
+    bind("ANY_UNICODE", "text", function(info)
+        if info.event == "up" or info.event == "repeat" or not info.key_text then
+            return
+        end
+        if info.key_text:byte(1) < 32 then return end
+        local text = info.key_text
+        if not search_mode then
+            local lower = text:lower()
+            if lower == "i" then
+                search_mode = true
+                render()
+            elseif lower == "j" then
+                move_selection(1)
+            elseif lower == "k" then
+                move_selection(-1)
+            end
+            return
+        end
+        add_search_text(text)
+    end, {complex = true})
 
     bind("UP", "up", function() move_selection(-1) end, {repeatable = true})
     bind("DOWN", "down", function() move_selection(1) end, {repeatable = true})
@@ -463,12 +514,20 @@ local function open_menu()
     bind("ENTER", "enter", function()
         activate_selected()
     end)
-    bind("ESC", "close", close_menu)
-    bind("/", "search", function() end)
+    bind("ESC", "close", function()
+        if search_mode then
+            search_mode = false
+            render()
+        else
+            close_menu()
+        end
+    end)
     bind("BS", "backspace", function()
-        search = search:gsub(".[\128-\191]*$", "")
-        update_filter()
-        render()
+        if search_mode then
+            search = search:gsub(".[\128-\191]*$", "")
+            update_filter()
+            render()
+        end
     end, {repeatable = true})
     bind("CTRL+SHIFT+DEL", "clear_all", function()
         if #items + #invalid_items == 0 then return end
@@ -480,15 +539,6 @@ local function open_menu()
         end
     end)
     bind("MBTN_LEFT", "click", mouse_click)
-    bind("ANY_UNICODE", "text", function(info)
-        if info.event == "up" or info.event == "repeat" or not info.key_text then
-            return
-        end
-        if info.key_text:byte(1) < 32 then return end
-        if info.key_text == "/" or info.key_text == "?" then return end
-        add_search_text(info.key_text)
-    end, {complex = true})
-
     render()
 end
 

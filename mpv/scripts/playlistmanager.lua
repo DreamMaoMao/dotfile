@@ -768,20 +768,11 @@ function draw_playlist()
     local panel_x = math.floor((w - panel_width) / 2)
     local panel_y = math.floor((h - panel_height) / 2)
 
-    -- Floating shadow.
-    ass:new_event()
-    ass:an(7)
-    ass:pos(panel_x + 7, panel_y + 9)
-    ass:append("{\\rDefault\\an7\\1c&H000000&\\1a&H58&\\bord0\\blur8}")
-    ass:draw_start()
-    ass:round_rect_cw(0, 0, panel_width, panel_height, 10, 10)
-    ass:draw_stop()
-
     -- Gruvbox Dark Hard floating panel.
     ass:new_event()
     ass:an(7)
     ass:pos(panel_x, panel_y)
-    ass:append("{\\rDefault\\an7\\1c&H21201D&\\1a&H08&\\bord1.4\\3c&H454950&\\blur0}")
+    ass:append("{\\rDefault\\an7\\1c&H21201D&\\1a&H00&\\bord1.4\\3c&H454950\\blur0\\shad0}")
     ass:draw_start()
     ass:round_rect_cw(0, 0, panel_width, panel_height, 10, 10)
     ass:draw_stop()
@@ -1432,6 +1423,10 @@ function add_keybinds()
   bind_keys_forced("SHIFT+DOWN", 'shiftdown', movedown, "repeatable")
   bind_keys_forced("SHIFT+LEFT", 'shiftleft', function() end)
   bind_keys_forced("SHIFT+RIGHT", 'shiftright', function() end)
+  bind_keys_forced("h H", 'hjklleft', selectfile)
+  bind_keys_forced("l L", 'hjklright', selectfile)
+  bind_keys_forced("j J", 'hjkldown', movedown, "repeatable")
+  bind_keys_forced("k K", 'hjklup', moveup, "repeatable")
 end
 
 function remove_keybinds()
@@ -1465,6 +1460,10 @@ function remove_keybinds()
     unbind_keys("SHIFT+DOWN", 'shiftdown')
     unbind_keys("SHIFT+LEFT", 'shiftleft')
     unbind_keys("SHIFT+RIGHT", 'shiftright')
+    unbind_keys("h H", 'hjklleft')
+    unbind_keys("l L", 'hjklright')
+    unbind_keys("j J", 'hjkldown')
+    unbind_keys("k K", 'hjklup')
   end
 end
 

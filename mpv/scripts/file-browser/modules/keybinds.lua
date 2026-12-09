@@ -17,19 +17,44 @@ local movement = require 'modules.navigation.directory-movement'
 local scanning = require 'modules.navigation.scanning'
 local cursor = require 'modules.navigation.cursor'
 
+local function use_find_selection()
+    if not mp.get_property_bool('user-data/file_browser/find-active', false) then
+        return true
+    end
+
+    local index = mp.get_property_number('user-data/file_browser/find-match', 0)
+    if not index or index < 1 then return false end
+    g.state.selected = index
+    return true
+end
+
 g.state.keybinds = {
-    {'ENTER',       'play',             function() playlist.add_files('replace', false) end},
-    {'Shift+ENTER', 'play_append',      function() playlist.add_files('append-play', false) end},
-    {'Alt+ENTER',   'play_autoload',    function() playlist.add_files('replace', true) end},
+    {'ENTER',       'play',             function()
+        if use_find_selection() then playlist.add_files('replace', false) end
+    end},
+    {'Shift+ENTER', 'play_append',      function()
+        if use_find_selection() then playlist.add_files('append-play', false) end
+    end},
+    {'Alt+ENTER',   'play_autoload',    function()
+        if use_find_selection() then playlist.add_files('replace', true) end
+    end},
     {'ESC',         'close',            controls.escape},
     {'RIGHT',       'down_dir',         movement.down_dir},
     {'LEFT',        'up_dir',           movement.up_dir},
+    {'l',           'down_dir_l',       movement.down_dir},
+    {'L',           'down_dir_L',       movement.down_dir},
+    {'h',           'up_dir_h',         movement.up_dir},
+    {'H',           'up_dir_H',         movement.up_dir},
     {'Alt+RIGHT',   'history_forward',  movement.forwards_history},
     {'Alt+LEFT',    'history_back',     movement.back_history},
     {'DOWN',        'scroll_down',      function() cursor.scroll(1, o.wrap) end,           {repeatable = true}},
     {'UP',          'scroll_up',        function() cursor.scroll(-1, o.wrap) end,          {repeatable = true}},
     {'WHEEL_DOWN',  'wheel_down',       function() cursor.scroll(1, o.wrap) end,           {repeatable = true}},
     {'WHEEL_UP',    'wheel_up',         function() cursor.scroll(-1, o.wrap) end,          {repeatable = true}},
+    {'j',           'scroll_down_j',    function() cursor.scroll(1, o.wrap) end,           {repeatable = true}},
+    {'J',           'scroll_down_J',    function() cursor.scroll(1, o.wrap) end,           {repeatable = true}},
+    {'k',           'scroll_up_k',      function() cursor.scroll(-1, o.wrap) end,          {repeatable = true}},
+    {'K',           'scroll_up_K',      function() cursor.scroll(-1, o.wrap) end,          {repeatable = true}},
     {'PGDWN',       'page_down',        function() cursor.scroll(o.num_entries) end,       {repeatable = true}},
     {'PGUP',        'page_up',          function() cursor.scroll(-o.num_entries) end,      {repeatable = true}},
     {'Shift+PGDWN', 'list_bottom',      function() cursor.scroll(math.huge) end},

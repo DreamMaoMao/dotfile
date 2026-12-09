@@ -9,6 +9,7 @@ local filtered = {}
 local selected = 1
 local active = false
 local search = ""
+local search_mode = false
 local geometry = {}
 local bindings = {}
 
@@ -131,13 +132,19 @@ local function render()
     ass:append("{\\fs20\\b0\\1c&HB2DBEB&}  " .. #filtered .. " 项")
 
     ass:new_event()
+    ass:an(6)
+    ass:pos(panel_x + panel_width - padding, panel_y + padding + 14)
+    ass:append("{\\q2\\fnSource Han Sans CN\\fs24\\b0\\bord0\\1c&H2FACAA&}")
+    ass:append(search_mode and "(Esc退出搜索)" or "(i进入搜索)")
+
+    ass:new_event()
     ass:an(7)
     ass:pos(panel_x + padding, panel_y + padding + 42)
     ass:append("{\\q2\\fnSource Han Sans CN\\fs30\\b0}")
-    if search ~= "" then
-        ass:append("{\\1c&H8EB8D1&}" .. escape_ass(search) .. "_")
-    else
-        ass:append("{\\1c&H928374&}直接输入以搜索快捷键或命令")
+    if search_mode then
+        ass:append("{\\1c&H8EB8D1&}搜索：" .. escape_ass(search) .. "_")
+    elseif search ~= "" then
+        ass:append("{\\1c&H8EB8D1&}搜索：" .. escape_ass(search))
     end
 
     if #filtered == 0 then
@@ -183,7 +190,9 @@ local function render()
     ass:an(4)
     ass:pos(panel_x + padding, panel_y + panel_height - padding - 12)
     ass:append("{\\q2\\fnSource Han Sans CN\\fs18\\b0\\bord0\\1c&H928374&}")
-    ass:append("↑↓ 滚动   / 搜索   Esc 关闭")
+    ass:append(search_mode
+        and "方向键滚动   Esc 退出搜索"
+        or "↑↓/jk 滚动   i 搜索   Esc 关闭")
 
     geometry = {
         list_top = list_top,
@@ -206,6 +215,7 @@ end
 
 local function close_menu()
     active = false
+    search_mode = false
     remove_bindings()
     overlay.data = ""
     overlay:update()
@@ -246,9 +256,33 @@ local function open_menu(start_search)
     end
 
     search = ""
+    search_mode = start_search == true
     selected = 1
     load_bindings()
     active = true
+
+    bind("ANY_UNICODE", "text", function(info)
+        if info.event == "up" or info.event == "repeat" or not info.key_text then
+            return
+        end
+        if info.key_text:byte(1) < 32 then return end
+        local text = info.key_text
+        if not search_mode then
+            local lower = text:lower()
+            if lower == "i" then
+                search_mode = true
+                render()
+            elseif lower == "j" then
+                move_selection(1)
+            elseif lower == "k" then
+                move_selection(-1)
+            end
+            return
+        end
+        search = search .. text
+        update_filter()
+        render()
+    end, {complex = true})
 
     bind("UP", "up", function() move_selection(-1) end, {repeatable = true})
     bind("DOWN", "down", function() move_selection(1) end, {repeatable = true})
@@ -265,27 +299,21 @@ local function open_menu(start_search)
     bind("HOME", "home", function() selected = 1; render() end)
     bind("END", "end", function() selected = #filtered; render() end)
     bind("ESC", "close", function()
-        close_menu()
+        if search_mode then
+            search_mode = false
+            render()
+        else
+            close_menu()
+        end
     end)
-    bind("/", "search", function() end)
-    bind("?", "toggle", close_menu)
     bind("BS", "backspace", function()
-        search = search:gsub(".[\128-\191]*$", "")
-        update_filter()
-        render()
+        if search_mode then
+            search = search:gsub(".[\128-\191]*$", "")
+            update_filter()
+            render()
+        end
     end, {repeatable = true})
     bind("MBTN_LEFT", "click", mouse_click)
-    bind("ANY_UNICODE", "text", function(info)
-        if info.event == "up" or info.event == "repeat" or not info.key_text then
-            return
-        end
-        if info.key_text:byte(1) < 32 then return end
-        if info.key_text == "/" or info.key_text == "?" then return end
-        search = search .. info.key_text
-        update_filter()
-        render()
-    end, {complex = true})
-
     render()
 end
 

@@ -7,10 +7,19 @@ local g = require 'modules.globals'
 local o = require 'modules.options'
 local fb_utils = require 'modules.utils'
 local assdraw = require 'mp.assdraw'
+local mp = require 'mp'
 
 local state = g.state
 local style = g.style
 local ass = g.ass
+
+local function find_active()
+    return mp.get_property_bool("user-data/file_browser/find-active", false)
+end
+
+local function find_query()
+    return mp.get_property_native("user-data/file_browser/find-query", "") or ""
+end
 
 --- https://www.unicode.org/reports/tr9/#Explicit_Directional_Isolates
 local ISOLATE_DIRECTION_START = '\226\129\168' -- U+2068 FIRST STRONG ISOLATE
@@ -62,6 +71,12 @@ local function flush_buffer()
     panel:draw_stop()
 
     panel:new_event()
+    panel:an(6)
+    panel:pos(p.x + p.width - p.padding, p.y + p.padding + 12)
+    panel:append("{\\q2\\fnSource Han Sans CN\\fs20\\b0\\bord0\\1c&H2FACAA&}")
+    panel:append(find_active() and "(Esc退出搜索)" or "(i进入搜索)")
+
+    panel:new_event()
     panel:an(7)
     panel:pos(p.x, p.y)
     panel:append("{\\rDefault\\an7\\1c&H21201D&\\1a&H08&\\bord1.4\\3c&H454950&\\blur0}")
@@ -76,6 +91,14 @@ local function flush_buffer()
         p.x + p.padding, p.y + p.padding,
         p.x + p.width - p.padding, p.y + p.height - p.padding))
     panel:append(text)
+
+    panel:new_event()
+    panel:an(4)
+    panel:pos(p.x + p.padding, p.y + p.height - p.padding - 12)
+    panel:append("{\\q2\\fnSource Han Sans CN\\fs18\\b0\\bord0\\1c&H928374&}")
+    panel:append(find_active()
+        and "方向键选择   Esc 退出搜索"
+        or "↑↓/jk 选择   Enter 打开   i 搜索   Esc 关闭")
 
     ass.data = panel.text
 end
@@ -176,6 +199,12 @@ local function draw_header()
         if code == '^' then return str end
         return ass_escape(str, style.header)
     end))
+    newline()
+    if find_active() then
+        append(style.footer_header)
+        append("{\\1c&H8EB8D1&}搜索：" ..
+               fb_utils.ass_escape(find_query(), style.header) .. "_")
+    end
     newline()
 end
 
